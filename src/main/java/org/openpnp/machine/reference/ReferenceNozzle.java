@@ -121,6 +121,13 @@ public class ReferenceNozzle extends AbstractNozzle implements HeadMountable {
     private Actuator vacuumActuator;
     private Actuator blowOffActuator;
 
+    /**
+     * Transient flag set to true during nozzle tip changer movements (load/unload).
+     * When true, runout compensation is suppressed in toHeadLocation() because changer
+     * slot positions are fixed machine locations that should not be offset by tip eccentricity.
+     */
+    private transient boolean changerMoving = false;
+
     protected ReferenceNozzleTip nozzleTip;
 
     public ReferenceNozzle() {
@@ -495,7 +502,8 @@ public class ReferenceNozzle extends AbstractNozzle implements HeadMountable {
     public Location toHeadLocation(Location location, Location currentLocation, LocationOption... options) {
         boolean quiet = Arrays.asList(options).contains(LocationOption.Quiet);
         // Check SuppressCompensation, in that case disable nozzle calibration
-        if (! Arrays.asList(options).contains(LocationOption.SuppressDynamicCompensation)) {
+        // Also suppress during nozzle tip changer movements (changerMoving flag)
+        if (! Arrays.asList(options).contains(LocationOption.SuppressDynamicCompensation) && !changerMoving) {
             // Apply the rotationModeOffset.
             if (rotationModeOffset != null) { 
                 location = location.subtractWithRotation(new Location(location.getUnits(), 0, 0, 0, rotationModeOffset));
@@ -521,7 +529,8 @@ public class ReferenceNozzle extends AbstractNozzle implements HeadMountable {
         location = super.toHeadMountableLocation(location, currentLocation, options);
         // Unapply runout compensation.
         // Check SuppressCompensation, in that case disable nozzle calibration.
-        if (! Arrays.asList(options).contains(LocationOption.SuppressDynamicCompensation)) {
+        // Also suppress during nozzle tip changer movements (changerMoving flag).
+        if (! Arrays.asList(options).contains(LocationOption.SuppressDynamicCompensation) && !changerMoving) {
             ReferenceNozzleTip calibrationNozzleTip = getCalibrationNozzleTip();
             if (calibrationNozzleTip != null && calibrationNozzleTip.getCalibration().isCalibrated(this)) {
                 Location offset =
@@ -658,6 +667,10 @@ public class ReferenceNozzle extends AbstractNozzle implements HeadMountable {
 
                     ensureZCalibrated(true);
 
+                    // Suppress runout compensation during changer movements
+                    changerMoving = true;
+                    try {
+
                     Location startLocation = nt.getChangerStartLocationCalibrated(true);
                     if (startLocation.isInitialized()) {
                         Logger.debug("{}.loadNozzleTip({}): moveTo Start Location", getName(), nozzleTip.getName());
@@ -697,6 +710,10 @@ public class ReferenceNozzle extends AbstractNozzle implements HeadMountable {
                         moveTo(endLocation, nt.getChangerMid2ToEndSpeed() * speed);
                     }
                     moveToSafeZ(getHead().getMachine().getSpeed());
+
+                    } finally {
+                        changerMoving = false;
+                    }
 
                     Logger.debug("{}.loadNozzleTip({}): Finished", getName(), nozzleTip.getName());
 
@@ -769,6 +786,9 @@ public class ReferenceNozzle extends AbstractNozzle implements HeadMountable {
 
                     ensureZCalibrated(false);
 
+                    // Suppress runout compensation during changer movements
+                    changerMoving = true;
+                    try {
 
                     Location endLocation = nt.getChangerEndLocationCalibrated(true);
                     if (endLocation.isInitialized()) {
@@ -809,6 +829,10 @@ public class ReferenceNozzle extends AbstractNozzle implements HeadMountable {
                         moveTo(startLocation, nt.getChangerStartToMidSpeed() * speed);
                     }
                     moveToSafeZ(getHead().getMachine().getSpeed());
+
+                    } finally {
+                        changerMoving = false;
+                    }
 
                     Logger.debug("{}.unloadNozzleTip(): Finished", getName());
 
